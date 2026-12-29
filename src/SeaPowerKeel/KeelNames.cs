@@ -33,6 +33,9 @@ internal static class KeelNames
     /// <summary>Preparation DLLs running now, and those held after the game died while one ran (Preparation).</summary>
     public const string PrepareFile = "Keel-prepare.txt";
 
+    /// <summary>Keel's copy of the game's mod list. Not in BepInEx\: it sits next to usersettings.ini, so it outlives a fresh BepInEx.</summary>
+    public const string ModListCopyFile = "Keel-modlist.ini";
+
     /// <summary>What a log bundle (Save logs, Send report) takes from BepInEx\, as file patterns.</summary>
     public static readonly string[] BundleFiles =
         { "Keel-log*.txt", ReportFile, "Keel-crash*.txt", CrashJsonFile, JournalFile, ModsFile, HeldFile, PrepareFile, WatcherFile, "LogOutput.log" };
@@ -51,6 +54,7 @@ internal static class KeelNames
     public const string StubFile = "SeaPowerKeel.Stub.dll";
     public const string PatcherFile = "SeaPowerKeel.Patcher.dll";
     public const string LoaderFile = "SeaPowerKeel.dll";
+    public const string ContractFile = "SeaPowerKeel.Contract.dll";
     public const string AnchorChainPreloaderFile = "AnchorChain.Preloader.dll";
     public const string PluginCacheFile = "chainloader_typeloader.dat";
 }

@@ -82,7 +82,7 @@ internal sealed partial class KeelHost
         // Helpers fail on the worker during the splash; their notes join the main thread's here, where the report is made.
         while (Preparation.Failures.TryDequeue(out string failed))
             notes.Add(failed);
-        string text = Report.Text(Keel.Plugins, Header(), notes, skippedDlls);
+        string text = Report.Text(Keel.Plugins, Header(), notes, skippedDlls) + Parts.KeelParts.ReportText();
         if (news is { Count: > 0 })
             text += Environment.NewLine + "WHAT'S NEW SINCE THE LAST START" + Environment.NewLine + WhatsNew.Text(news).Replace("\n", Environment.NewLine);
         return text;
@@ -167,13 +167,6 @@ internal sealed partial class KeelHost
                 act();
                 return;
             }
-        }
-        if (new Rect(window.x + newsScrollRect.x, window.y + newsScrollRect.y, newsScrollRect.width, newsScrollRect.height).Contains(gui))
-        {
-            // Screen GUI units -> the scroll view's content: minus the window, the scroll view's place in it, plus the scroll.
-            var inContent = new Vector2(gui.x - window.x - newsScrollRect.x + scroll.x, gui.y - window.y - newsScrollRect.y + scroll.y);
-            foreach (KeyValuePair<NewsItem, Rect> row in newsRowRects)
-                if (row.Value.Contains(inContent)) { ToggleNews(row.Key); break; }
         }
     }
 

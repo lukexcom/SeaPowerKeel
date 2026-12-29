@@ -23,6 +23,9 @@ $projects = @(
     'tools\loading-preview\LoadingPreview.csproj',
     'tests\SeaPowerKeel.Tests\SeaPowerKeel.Tests.csproj'
 )
+# Keel's parts in this repository; one under external\ is checked in its own.
+. (Join-Path $PSScriptRoot 'parts.ps1')
+$projects += Get-KeelParts $root | ForEach-Object { [IO.Path]::GetRelativePath($root, $_.Project) } | Where-Object { $_ -like 'src*' }
 $verify = @()
 if (-not $Fix) { $verify += '--verify-no-changes' }
 $failed = @()

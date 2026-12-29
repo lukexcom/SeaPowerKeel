@@ -2,14 +2,116 @@
 
 ## Unreleased
 
+### Under the hood
+
+- **Keel starts its parts by their manifests** ([docs/keel-parts.md](docs/keel-parts.md)): Keel Audio is the first one
+  - why: a part was named in the loader's code and used its internals, so none could be built or changed on its own
+  - a part knows only the contract (`SeaPowerKeel.Contract.dll`), says what it requires, and starts after it
+  - one that cannot start leaves Keel and the other parts running; the report lists the parts and says why
+
+## 0.10.0 - 2026-12-27 - Keel Audio, a What's New you can skim, Disable All Mods in the same start
+
 ### For players
+
+- **Keel's Options tab shows an Audio section** with one slider per sound bus a mod adds, and two extras, off until switched on:
+  - music from mod folders: tracks in a mod's `keel-music/<group>/` folder play among the game's own, the first menu track too (it starts before Keel)
+  - an own slider for sonar and sea life (the game ties them to its Environment slider)
+- **What's New in the report is easier to read**: each point is one short title, its *+* button opens the details
+  - why: every note was one flat grey list, a big update was a wall of text
+  - a mod shows its first three points, its *Show all* button the rest under the author's headings
+  - notes for mod authors stay folded until you open them
+  - after several updates each one stands under its version or day
+  - `Keel-report.txt` and the log use the same layout
+- **A mod that does nothing for now is shown as STANDING DOWN, with its reason**: in the report, the log and as an amber line on the Keel card
+- **Disable All Mods works in the same start**: after a start that did not finish, Keel starts none of the mods you just switched off
+  - why: Keel read the mod list before the game asked, so the mod that broke the last start ran once more
+  - the same for mods you disable in the game's version question
+  - the card counts them as skipped, the report names them
+  - What's new does not call them gone, and still names an update that may have broken the last start
+  - a mod that was already running at your answer is named too: it is fully gone only after a restart
+  - Keel no longer starts the mods behind an open question of the game (it did after 3 minutes), also when the game froze for minutes before it asked
+  - a mod that shares a library with one you switched off still starts, with its own copy (Sensor Views without Radio)
+  - no library is taken from a mod folder that is off, compat packs do not see it either
+  - the card counts two copies of one mod as two, and an error of one stays when the other goes off
+- **The loading window waits with you**: while the game or Keel asks you something during the start, it says "Waiting for your answer"
+  - why: at the question whether to disable all mods it said "Still loading" and counted the seconds since the last message
+  - that time no longer counts towards its 5 minutes (`Loading window.LongestSeconds`), so the Keel card comes up also after a long wait
+- **A mod that needs an early-starting mod no longer stays out**
+  - why: Keel looked for the needed mod only among those still waiting to start
+  - a mod that does not work together with a running one stays out, also after a Reload
+- **What's new shows a mod's own version**, not the one of a library in its folder
+  - why: Keel took the first DLL of the folder; with R.A.T.S. Rigging in it, a mod like RTB Highlight 0.1.0 showed as 1.1.0
+- **After a Reload the report and the card say what needs a restart**
+  - a mod you switched off and on again counts as a problem on the card, not as skipped
+  - switching off a mod that others need names them (Radio off with its copy of Rigging: Sensor Views)
+  - switching one mod on again no longer removes another mod's copy from the report
+  - a mod that needs a newer version than the one running does not start, the report names both versions
 
 ### For mod authors
 
+- **Keel Audio: the game's whole sound for mods, by name** (`SeaPowerKeel.Audio.dll` next to Keel, [docs/audio.md](docs/audio.md))
+  - 45 sound points (units, weapons, effects, environment, weather, voice, radio, music, interface, video): observe when each starts, changes and stops
+  - 28 game events (alerts, orders, air operations, weapons, hits, threats, fire, flooding, repair, loss)
+  - buses with their own slider, the game's sound state, one shared clip cache, playing a clip at a place or on a unit
+  - why: sound mods each patched the game on their own; one interface lets them work side by side and survive game updates
+  - costs nothing until a mod asks: game parts are hooked only for the names a mod observes
+  - replace, mute, shape, layer and take over the game's sounds, per point as far as the game lets Keel reach them
+  - one speech net for every spoken line: priority, cut-in, stale lines, repeats, ducking of mod buses
+  - speech channels, each with its own side (left, right, middle) and its own number of voices at once
+  - a warning cuts a less urgent line, also one of its own speaker
+  - `weapon.booster` is the drop weapons' own source (sonobuoys); a missile's booster is an effect, `effect.<booster effect>`
+  - decoded clips that stay loaded while a mod builds a sound, sounds that play through pause, lines a cut-in never cuts
+  - voice lines and radio sequences: replace their clips, mute them, or take them over and speak them yourself
+- **A mod can say that it stands down** (`Keel.StandDown(guid, reason)`, `Keel.Resume(guid)`, [docs/for-mod-authors.md](docs/for-mod-authors.md#standing-down-your-mod-runs-but-does-nothing-for-now))
+  - why: a mod that switched itself off was still shown as RUNNING, only the log said otherwise
+  - works with any mod, also without a reference to Keel
+- **`Keel.GetUiState().WaitingFor` names every open question of the start**, also the game's own message boxes; its texts are new, so test it for null, not for words
+- **After a start that did not finish, no mod code runs before the player has answered** the game's question whether to disable all mods
+  - `StartEarly` and `BlockingStart` mods start with the others in that one start, `Prepare` helpers and compat packs run after the answer
+
 ### Under the hood
 
+- **Keel parts**: Keel loads DLLs next to it (Keel Audio first) before any mod; a missing or failing part is a note in the report, Keel runs on
+- **Offline check `--audiocheck`**: every game part Keel Audio hooks or reads, looked up in a game build's `Managed` folder
+- **Unity references** for builds and CI include the audio and web request modules (Keel Audio needs them)
+- **Unit tests and self-test pass on Linux too**, and every pull request runs the unit tests on both systems
+  - why: six tests and seven self-test checks expected Windows paths, and the self-test stopped there before its last 60 checks
+  - KeelSetup's file work follows the system it runs on; on Windows and under Proton nothing changes
+
+## 0.9.1 - 2026-12-22 - the mod list stays whole
+
+### For players
+
+- **Your mod list stays whole while Steam downloads**: Workshop mods the game cannot see yet keep their place and their tick (new setting `Loading.KeepModList`, default on)
+  - why: the game lists only what Steam has ready at that moment and saves exactly that, so one Reload or Restart during a big download emptied the list
+  - Keel's own Restart button and its switching on of required items saved the short list too
+  - mods you unsubscribed and Steam deleted still leave the list; when Steam gives no clear answer, a mod stays in it
+  - *Disable All Mods* after a start that did not finish switches off the missing mods too, however many are missing
+- **Keel offers to put a lost mod list back**: when most of your mods are off or gone at a start, a message box asks *Restore* or *Keep this list*
+  - why: a list emptied while Keel did not run was gone for good, order and ticks
+  - Keel keeps a copy of the last whole list next to the game's `usersettings.ini` (`Keel-modlist.ini`)
+- **Keel says which Workshop mods are missing, and why**: Steam still downloading, or no connection to Steam
+  - most of them missing: a message box with what to do; a few: a line in the report
+  - why: the report only said that the game did not list its mod folders
+- **KeelSetup works from the command line**: `install`, `restore` and `status` (PR #56)
+  - install and restore show what they change and ask first; `--yes` skips the question, `--dry-run` only shows
+  - starter and patcher DLLs that were there before are kept and come back with restore
+  - status says whether the installation is complete
+
+### For mod authors
+
+- **Build your mod with one NuGet package, `Keel.ModLoader`**: no copied DLLs, on any PC and in GitHub CI
+  - brings Anchor Chain's library, Keel's public API and the HarmonyX version players run; compile-only
+  - the game's DLLs come from Triassic Games' `SeaPower.GameLibs`
+  - the license allows mods to reference it; guide: `docs/for-mod-authors.md`, "Build your mod in CI"
+  - the guide's project file gives reproducible builds: same source, same DLL
+
+### Under the hood
+
+- **NuGet workflow**: every pull request builds the package and a sample mod against it; a published release puts it on nuget.org
 - **Release check result stays in the Actions run**: it no longer writes a block into the release notes; a release text says what changed
 - **#releases posts only the notes** (no install steps or checksum table) and can post a release again by hand
+- Self-test `--inicheck` also looks for the game and Steam members the mod list guard uses; 47 new unit tests for its rules
 
 ## 0.9.0 - 2026-12-03 - just Keel, compat packs, startup prep, start early, Options tab
 
@@ -124,7 +226,7 @@
 - **Builds come out byte for byte the same**: deterministic build settings and a pinned .NET SDK (`global.json`)
   - why: anyone can rebuild a release and compare the checksums
 - **GitHub checks every release by itself**: it rebuilds Keel from the release's source, compares every file with the zip, checks them on VirusTotal and writes the result into the release notes
-  - signed build proof per file: `gh attestation verify <file> --repo SEARATS/RatsSeaPowerKeel`
+  - signed build proof per file: `gh attestation verify <file> --repo SEARATS/sp-rats-keel`
   - Keel now compiles against the official BepInEx release and Unity's public reference files, pinned by hash, on every PC alike
 - 3 new self-test checks
 - 18 new self-test checks

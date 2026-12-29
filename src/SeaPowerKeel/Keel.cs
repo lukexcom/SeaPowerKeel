@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using System;
 using BepInEx.Configuration;
@@ -10,6 +11,7 @@ using SeaPowerKeel.Checks;
 using SeaPowerKeel.Crash;
 using SeaPowerKeel.Discovery;
 using SeaPowerKeel.CompatPacks;
+using SeaPowerKeel.Parts;
 using SeaPowerKeel.Reporting;
 using SeaPowerKeel.Running;
 using SeaPowerKeel.Startup;
@@ -67,7 +69,31 @@ public static class Keel
     /// <summary>Keel's one log source; every part of Keel writes through it.</summary>
     internal static ManualLogSource Log => log ??= BepInEx.Logging.Logger.CreateLogSource(Name);
 
-    /// <summary>For other mods: is this plugin id running under Keel?</summary>
+    /// <summary>
+    /// For a mod that runs but does nothing for now (another mod does the same job, a part it needs is missing): Keel shows it as
+    /// STANDING DOWN with this reason in its report, its log and on the main menu card. One plain sentence that also says what the
+    /// player can do. Call it on the game's main thread, during the start or any time later; <see cref="Resume"/> takes it back.
+    /// </summary>
+    public static void StandDown(string guid, string reason) =>
+        SetStandDown(guid, string.IsNullOrWhiteSpace(reason) ? "The mod gave no reason." : reason.Trim());
+
+    /// <summary>The mod works again after <see cref="StandDown"/>.</summary>
+    public static void Resume(string guid) => SetStandDown(guid, null);
+
+    private static void SetStandDown(string guid, string reason)
+    {
+        // A skipped second copy has the same id: only the one that runs or is being started can speak.
+        PluginEntry p = Plugins.FirstOrDefault(e => e.Guid == guid && (e.State == PluginState.Pending || ReportFormat.IsRunning(e.State)));
+        if (p == null)
+            Log.LogWarning($"A mod says it {(reason != null ? "stands down" : "goes on")}, but Keel runs no plugin with the id '{guid}'.");
+        else if (p.StandDownReason != reason)
+        {
+            p.SetStandDown(reason);
+            KeelHost.Current?.StandDownChanged(p);
+        }
+    }
+
+    /// <summary>For other mods: is this plugin id running under Keel? False while it stands down.</summary>
     public static bool IsRunning(string guid) =>
         Plugins.Any(p => p.Guid == guid && p.State is PluginState.Running or PluginState.RunningWithErrors);
 
@@ -91,6 +117,14 @@ public static class Keel
         if (AppDomain.CurrentDomain.GetData(marker) != null)
             return;
         AppDomain.CurrentDomain.SetData(marker, path);
+        // First of all, and by its path: the runtime does not look next to this DLL. Nothing up to here may need it (BootTests).
+        System.Reflection.Assembly.LoadFrom(Path.Combine(Path.GetDirectoryName(typeof(Keel).Assembly.Location) ?? "", KeelNames.ContractFile));
+        StartHost(stubVersion, path);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]      // the runtime loads KeelHost, which uses the contract, with this method
+    private static void StartHost(string stubVersion, string path)
+    {
         // Awake runs inside AddComponent, so what it needs is handed over first.
         KeelHost.PendingStubVersion = stubVersion;
         KeelHost.PendingPath = path;
@@ -147,9 +181,11 @@ internal sealed partial class KeelHost : MonoBehaviour
     private ConfigEntry<float> uiScale;
     private ConfigEntry<bool> timedLog;
     private ConfigEntry<int> keepSessions;
+    private PartHost partHost;
     private KeelLog keelLog;
     private CrashGuard crash;
     private ConfigEntry<bool> holdCrashers;
+    private ConfigEntry<bool> keepModList;
     private string crashNotice;
     private bool heldClicked;
     private float nextFlush;
@@ -175,6 +211,10 @@ internal sealed partial class KeelHost : MonoBehaviour
         InstallTakeover();
         // As early as possible: a crash in the game's own start-up load is caught too, and the files it opens are on the list.
         InstallCrashCatchers();
+        // Before any mod starts: mods use such a part from their first line.
+        partHost = new PartHost(config);
+        KeelParts.Find(Path.GetDirectoryName(typeof(Keel).Assembly.Location));
+        KeelParts.Start(PartMoment.BeforeMods, partHost, Warn);
         string compat = CompatDialog.Install(versionQuestion.Value);
         if (compat != null)
             log.LogInfo($"Game version dialog stays the game's own: {compat}");
@@ -183,6 +223,7 @@ internal sealed partial class KeelHost : MonoBehaviour
             log.LogInfo($"Keel cannot tell mods that wait for the load screen's end: {loadEnd}");
         // Here, in Awake: the game has not read its mod list yet.
         SwitchPackOff();
+        KeepModList();
         StartTimedLog();
         ParseHotkey(hotkey.Value);
         UnityEngine.SceneManagement.SceneManager.sceneLoaded += OnSceneLoaded;
@@ -225,6 +266,9 @@ internal sealed partial class KeelHost : MonoBehaviour
         holdCrashers = config.Bind(Takeover.ConfigSection, "HoldOutCrashers", true,
             "When the game dies while Keel is loading or starting a mod, or a crash report shows a mod's code on its stack, Keel names that mod at the next start and keeps it out until the mod " +
             @"is updated (the list is BepInEx\Keel-held.txt). Off: Keel only names the mod.");
+        keepModList = config.Bind(Takeover.ConfigSection, "KeepModList", true,
+            "Keep Workshop mods in the game's mod list, with their place and tick, while Steam has not finished downloading them (the game drops them " +
+            "when it saves the list), and offer to put the list back when most of it is gone. Off: Keel leaves the list to the game.");
         disabled = config.Bind(Takeover.ConfigSection, "DisabledPlugins", "",
             "Plugin ids (comma separated) Keel does not start, even though their mod folder is on.");
         trustedCompatPacks = config.Bind(Takeover.ConfigSection, "TrustedCompatPacks", "",
@@ -293,6 +337,13 @@ internal sealed partial class KeelHost : MonoBehaviour
         }
     }
 
+    private void KeepModList()
+    {
+        string why = keepModList.Value ? ModListKeeper.Install() : null;
+        if (why != null)
+            log.LogWarning($"Keel does not look after the mod list this session: {why}");
+    }
+
     private void StartTimedLog()
     {
         if (!timedLog.Value)
@@ -322,7 +373,7 @@ internal sealed partial class KeelHost : MonoBehaviour
         }
     }
 
-    private float nextMissionCheck;
+    private float nextMissionCheck, nextQuestionLook;
 
     private void Update()
     {
@@ -333,6 +384,7 @@ internal sealed partial class KeelHost : MonoBehaviour
         }
         PollReportInput();
         PollHotkey();
+        KeelParts.Update();
         if (Time.unscaledTime > nextMissionCheck)
         {
             nextMissionCheck = Time.unscaledTime + 0.5f;
@@ -340,6 +392,11 @@ internal sealed partial class KeelHost : MonoBehaviour
             // the summary belongs to the main menu's top page only; in a mission there is no menu to ask about
             // A campaign screen counts as a page away from the menu's top page too: the cards stay off there.
             Loading.LoadingWindow.OnMenuSubPage = !Loading.LoadingWindow.MissionRunning && (GameState.InCampaignOrMission() || GameState.OnMenuSubPage());
+        }
+        if (Time.unscaledTime > nextQuestionLook)
+        {
+            nextQuestionLook = Time.unscaledTime + PollSeconds;
+            LookForQuestion();
         }
         if (Loading.LoadingWindow.ReportRequested)      // a click on the loading window's summary
         {
@@ -384,6 +441,7 @@ internal sealed partial class KeelHost : MonoBehaviour
             log.LogWarning($"No Restart button in the Mods menu: {why}");
         else
             log.LogInfo("Mods menu: Restart button and Reload follow-up ready.");
+        KeelParts.Start(PartMoment.MainMenu, partHost, Warn);
         string options = KeelOptions.Install(config);
         if (options != null)
             log.LogWarning($"No Keel tab in the Options menu, the settings are only in the config file: {options}");

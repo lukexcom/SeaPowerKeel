@@ -92,10 +92,7 @@ internal static class GameState
     /// </summary>
     public static List<ModFolder> GameModList()
     {
-        UnityEngine.Object fileManager = Find(T("SeaPower.FileManager"));
-        if (fileManager == null)
-            return null;
-        if (fileManager.GetType().GetField("directories", Any)?.GetValue(fileManager) is not IEnumerable dirs)
+        if (GameEntries() is not { } dirs)
             return null;
         var list = new List<ModFolder>();
         string streaming = Path.GetFullPath(Application.streamingAssetsPath).TrimEnd('\\', '/');
@@ -108,6 +105,16 @@ internal static class GameState
             list.Add(folder);
         }
         return list.Count > 0 ? list : null;
+    }
+
+    /// <summary>The Workshop items the game lists in this start (none is an answer too); null while it has made no list.</summary>
+    public static HashSet<ulong> ListedWorkshopItems() =>
+        GameEntries() == null ? null : new HashSet<ulong>((GameModList() ?? new()).Where(f => f.SteamId != 0).Select(f => f.SteamId));
+
+    private static IEnumerable GameEntries()
+    {
+        UnityEngine.Object fileManager = Find(T("SeaPower.FileManager"));
+        return fileManager == null ? null : fileManager.GetType().GetField("directories", Any)?.GetValue(fileManager) as IEnumerable;
     }
 
     // One entry of the game's list as a mod folder; null for the game's own folders.
@@ -153,6 +160,30 @@ internal static class GameState
         {
             return true;
         }
+    }
+
+    /// <summary>
+    /// The last start did not finish: the game asks in this one whether to disable all mods (<c>FileManager.CheckSafeMode</c>). It goes by
+    /// this file, which it writes anew in its first scene, so only Keel's first step still sees what the last start left.
+    /// </summary>
+    public static bool LastStartUnfinished() => File.Exists(Path.Combine(Application.persistentDataPath, "launch_incomplete.marker"));
+
+    /// <summary>The load screen shows a box (a question to the player, the progress of a Workshop update): the game goes on only after it.</summary>
+    public static bool LoadScreenHasBox() => LoadScreenBoxes() is { Count: > 0 };
+
+    /// <summary>One of those boxes waits for the player. The progress of a Workshop update does not: the game is at work behind it.</summary>
+    public static bool LoadScreenAsks() => LoadScreenBoxes()?.Cast<object>().Any(b => b?.GetType().Name == "MessageBoxViewModel") == true;
+
+    // Read from the field, because the property would look for the boxes' place on a load screen that has none yet.
+    private static ICollection LoadScreenBoxes()
+    {
+        try
+        {
+            object screen = Find(T("SeaPower.LoadScreen"));
+            object host = screen?.GetType().GetField("windowHost", Any)?.GetValue(screen);
+            return host?.GetType().GetProperty("Windows")?.GetValue(host) as ICollection;
+        }
+        catch (Exception) { return null; }
     }
 
     private static System.Reflection.FieldInfo playerTaskforce;

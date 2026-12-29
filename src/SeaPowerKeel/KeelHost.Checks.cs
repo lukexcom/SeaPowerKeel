@@ -22,6 +22,7 @@ internal sealed partial class KeelHost
     private HistoryPreflight keptHistory;
     private readonly Dictionary<string, Preflight.Result> keptResults = new(StringComparer.OrdinalIgnoreCase);
     private PreparedPreflight preparedChecks;
+    private readonly HashSet<PluginEntry> judged = new();     // checked once: a plan made again does not repeat the warnings
     private readonly List<(string Dll, string State)> splashChecks = new();     // per Check step: what each DLL's splash check gave
 
     private void PrepareChecks(IEnumerable<PluginEntry> plugins)
@@ -63,7 +64,7 @@ internal sealed partial class KeelHost
         keptHistory = keep ? history : null;
         try
         {
-            List<IGrouping<string, PluginEntry>> dlls = Keel.Plugins.Where(p => p.State == PluginState.Pending && (only == null || only(p))).GroupBy(p => p.Dll).ToList();
+            List<IGrouping<string, PluginEntry>> dlls = Keel.Plugins.Where(p => p.State == PluginState.Pending && !judged.Contains(p) && (only == null || only(p))).GroupBy(p => p.Dll).ToList();
             var checks = new Dictionary<string, (string Declared, string[] Warnings)>(StringComparer.OrdinalIgnoreCase);
             splashChecks.Clear();
             foreach (IGrouping<string, PluginEntry> dll in dlls)
@@ -78,6 +79,7 @@ internal sealed partial class KeelHost
                 {
                     Preflight.Judge(p, r, matching, mode == "Strict", check.Declared);
                     p.Warnings.AddRange(check.Warnings);
+                    judged.Add(p);
                 }
             }
         }
@@ -172,8 +174,28 @@ internal sealed partial class KeelHost
     // A mod's result: the log line, and the same result to the loading window as data.
     private void LogResult(PluginEntry p)
     {
-        log.Log(p.State == PluginState.Running ? LogLevel.Info : p.State == PluginState.NotStarted ? LogLevel.Warning : LogLevel.Error, Report.ResultLine(p));
-        Window?.Result($"{p.Display} {p.Version}", p.State);
+        log.Log(p.State switch
+        {
+            PluginState.Running or PluginState.Skipped => LogLevel.Info,
+            PluginState.NotStarted or PluginState.StandingDown => LogLevel.Warning,
+            _ => LogLevel.Error,
+        }, Report.ResultLine(p));
+        Window?.Result(p.Id, $"{p.Display} {p.Version}", p.State);
+        Window?.SetStandingDown(Report.CountStandingDown(Keel.Plugins));
+    }
+
+    // A mod said it stands down or goes on again. During the start-up the usual result line and report follow anyway.
+    internal void StandDownChanged(PluginEntry p)
+    {
+        if (p.State == PluginState.Pending)
+            return;
+        if (p.StandDownReason != null)
+            log.LogWarning($"STANDS DOWN: {p.Display} {p.Version} - {p.StandDownReason}");
+        else
+            log.LogInfo($"GOES ON: {p.Display} {p.Version}");
+        Window?.SetStandingDown(Report.CountStandingDown(Keel.Plugins));
+        if (done)
+            WriteReport();
     }
 
     private void Warn(string message)

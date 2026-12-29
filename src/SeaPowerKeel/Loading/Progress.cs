@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using SeaPowerKeel.Reporting;
 
 namespace SeaPowerKeel.Loading;
 
 internal sealed class ModLine
 {
+    public string Id;              // which plugin: two copies of one mod have the same name
     public string Name;
     public PluginState State;
     public double TookSeconds;     // time since the event before it: roughly how long this mod held the game up
@@ -30,13 +32,15 @@ internal sealed class Progress
     private string lastEventText = "";
     private bool done;
     private string keelVersion = "";
-    private int running, withErrors, skipped, notStarted, orderWarnings;
+    private int orderWarnings, standingDown;
     private double keelMs, doneElapsed, slowestSeconds;
     private string slowestName = "";
     private int startIndex;                       // the step Keel is in (Starting)
     private string current;                       // the mod Keel is starting right now (null between two)
     private double currentSince;
     private double doneAt;
+    private string waitingFor;                    // what the player has to answer (null: no question is open)
+    private double askedAt, answering;            // when that question came up, and the time earlier ones were open
 
     public Progress(Func<double> clock)
     {
@@ -49,12 +53,14 @@ internal sealed class Progress
         public string Phase;
         public int Total, Handled;
         public double Elapsed, Idle;
-        public string LastEvent;
+        public double Loading;                  // Elapsed without the time the player had a question to answer
+        public string LastEvent, WaitingFor;
         public bool Done;
         // what the summary shows once every mod has started
         public string KeelVersion, SlowestName;
-        public int Running, WithErrors, Skipped, NotStarted, OrderWarnings;
-        public bool HasProblems => WithErrors + NotStarted + OrderWarnings > 0;
+        public int Running, WithErrors, Skipped, NotStarted, OrderWarnings, StandingDown;
+        /// <summary>Something for the player to look at: the card's line is amber.</summary>
+        public bool HasProblems => WithErrors + NotStarted + OrderWarnings + StandingDown > 0;
 
         // The summary card's lines, the same on the loading window's card and the game-drawn one.
         public string Title => "KEEL" + (string.IsNullOrEmpty(KeelVersion) ? "" : " " + KeelVersion);
@@ -64,8 +70,13 @@ internal sealed class Progress
         {
             if (alert != null) return alert + " - click for details";
             int errors = WithErrors + NotStarted;
-            if (errors > 0 && OrderWarnings > 0) return $"{errors} mod problems, {OrderWarnings} load order warnings";
+            var several = new List<string>();
+            if (errors > 0) several.Add($"{errors} mod problems");
+            if (StandingDown > 0) several.Add($"{StandingDown} standing down");
+            if (OrderWarnings > 0) several.Add($"{OrderWarnings} load order warnings");
+            if (several.Count > 1) return string.Join(", ", several);
             if (errors > 0) return $"{errors} {(errors == 1 ? "mod has" : "mods have")} problems - click for the report";
+            if (StandingDown > 0) return $"{StandingDown} {(StandingDown == 1 ? "mod is" : "mods are")} standing down - click for the report";
             if (OrderWarnings > 0) return $"Load order warnings ({OrderWarnings}) - click for the report";
             return "No problems  -  click for the report";
         }
@@ -82,11 +93,15 @@ internal sealed class Progress
         lock (gate)
         {
             double now = clock();
+            int running = mods.Count(m => ReportFormat.IsRunning(m.State));
+            int skipped = mods.Count(m => m.State is PluginState.Skipped or PluginState.LeftToAnchorChain);
             var s = new Snapshot
             {
                 Phase = phase, Total = total, Handled = handled, Elapsed = now, Idle = now - lastEvent,
+                Loading = now - answering - (waitingFor != null ? now - askedAt : 0), WaitingFor = waitingFor,
                 LastEvent = lastEventText, Done = done, KeelVersion = keelVersion, SlowestName = slowestName,
-                Running = running, WithErrors = withErrors, Skipped = skipped, NotStarted = notStarted, OrderWarnings = orderWarnings,
+                Running = running - standingDown, WithErrors = mods.Count(m => m.State == PluginState.RunningWithErrors), Skipped = skipped,
+                NotStarted = mods.Count - running - skipped, OrderWarnings = orderWarnings, StandingDown = standingDown,
                 KeelSeconds = keelMs / 1000.0, DoneElapsed = doneElapsed, SlowestSeconds = slowestSeconds, Current = current,
                 CurrentFor = current != null ? now - currentSince : 0, CurrentIndex = startIndex, SinceDone = done ? now - doneAt : 0,
             };
@@ -97,6 +112,9 @@ internal sealed class Progress
     }
 
     public void SetOrderWarnings(int count) { lock (gate) orderWarnings = count; }
+
+    /// <summary>How many of the started mods stand down now; they count as started, not as running.</summary>
+    public void SetStandingDown(int count) { lock (gate) standingDown = count; }
 
     /// <summary>"1:05" for 65 seconds.</summary>
     public static string Clock(double seconds) => ((int)seconds / 60) + ":" + ((int)seconds % 60).ToString("00");
@@ -126,19 +144,33 @@ internal sealed class Progress
         currentSince = clock();
     });
 
-    public void Result(string name, PluginState state) => Step("Starting mods", name, () =>
+    /// <summary><paramref name="id"/> tells apart plugins of the same name and version, <paramref name="name"/> is what the card shows.</summary>
+    public void Result(string id, string name, PluginState state) => Step("Starting mods", name, () =>
     {
         double now = clock();
         double took = current != null ? now - currentSince : now - lastEvent;
-        mods.Add(new ModLine { Name = name, State = state, TookSeconds = took });
+        // After a reload a mod can have a second result in the same game: the new one counts.
+        mods.RemoveAll(m => m.Id == id);
+        mods.Add(new ModLine { Id = id, Name = name, State = state, TookSeconds = took });
         handled = startIndex > 0 ? startIndex : handled + 1;
         current = null;
-        Count(state);
         if (took > slowestSeconds)
         {
             slowestSeconds = took;
             slowestName = name;
         }
+    });
+
+    /// <summary>A mod the player switched off in this game: not started, or no longer counted as running.</summary>
+    public void SwitchedOff(string id, string name) => Step(null, name + " is switched off", () =>
+    {
+        ModLine line = mods.FindLast(m => m.Id == id);
+        if (line == null)
+        {
+            mods.Add(line = new ModLine { Id = id, Name = name });
+            handled++;
+        }
+        line.State = PluginState.Skipped;
     });
 
     public void StartedIn(double ms) { lock (gate) keelMs = ms; }
@@ -151,12 +183,22 @@ internal sealed class Progress
         doneElapsed = doneAt;
     });
 
-    private void Count(PluginState state)
+    /// <summary>
+    /// What the player has to answer before the game goes on, null when no question is open. The answer counts as a message: right after it
+    /// the game has not been silent for as long as the question was open.
+    /// </summary>
+    public void Waiting(string question)
     {
-        if (ReportFormat.IsRunning(state)) running++;
-        if (state == PluginState.RunningWithErrors) withErrors++;
-        else if (state is PluginState.Skipped or PluginState.LeftToAnchorChain) skipped++;
-        else if (state != PluginState.Running) notStarted++;
+        lock (gate)
+        {
+            double now = clock();
+            if (waitingFor != null)
+                answering += now - askedAt;
+            if (waitingFor != null && question == null)
+                Step(null, "your answer");
+            waitingFor = question;
+            askedAt = now;
+        }
     }
 
     // newPhase null: the phase stays.
