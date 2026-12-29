@@ -42,7 +42,9 @@ internal sealed class ModPlan
     public readonly List<Issue> Missing = new();        // or too old
     public List<ModEntry> Order = new();
 
-    public bool ChangesNothing => TurnOn.Count == 0 && MoveUp.Count == 0 && !Missing.Exists(i => i.CanGet && !i.IsComing);
+    public readonly List<Issue> Downloads = new();
+
+    public bool ChangesNothing => TurnOn.Count == 0 && MoveUp.Count == 0 && Downloads.Count == 0;
 }
 
 /// <summary>
@@ -163,6 +165,7 @@ internal static class ModOrder
         var placed = new HashSet<ModEntry>();
         foreach (ModEntry mod in mods)
             Place(mod, null, false, mods, on, placed, plan);
+        plan.Downloads.AddRange(plan.Missing.Where(i => i.CanGet && !i.IsComing));
         return plan;
     }
 

@@ -8,7 +8,7 @@ namespace SeaPowerKeel.ModManager;
 // The questions the page asks on top of itself, and moving a mod by its grip.
 internal sealed partial class ModsView
 {
-    private const int CardWidth = 760, MostLines = 12;
+    private const int CardWidth = 760;
 
     // A card in the middle of the page. Every button closes it first; the X only closes.
     private void ShowCard(string title, UIElement content, params (string label, Action click)[] buttons)
@@ -40,10 +40,8 @@ internal sealed partial class ModsView
 
     private StackPanel Listing(IEnumerable<string> lines)
     {
-        List<string> all = lines.ToList();
-        StackPanel list = ModsLook.Stack(all.Take(MostLines).Select(l => (UIElement)look.Bullet(ModsLook.Text(l, look.Normal, 15, wrap: true))).ToArray());
-        if (all.Count > MostLines)
-            list.Children.Add(ModsLook.Text($"and {all.Count - MostLines} more", look.Dim));
+        // The card scrolls. Every requested subscription and every change must be visible.
+        StackPanel list = ModsLook.Stack(lines.Select(l => (UIElement)look.Bullet(ModsLook.Text(l, look.Normal, 15, wrap: true))).ToArray());
         list.Margin = new Thickness(0, 4, 0, 10);
         return list;
     }
@@ -66,7 +64,7 @@ internal sealed partial class ModsView
         StackPanel text = ModsLook.Stack();
         Part(text, "Switch on", plan.TurnOn.Select(t => $"{t.mod.Name}, needed by {t.neededBy.Name}"));
         Part(text, "Move up", plan.MoveUp.Select(m => $"{m.mod.Name}, from place {data.Mods.IndexOf(m.mod) + 1} to {plan.Order.IndexOf(m.mod) + 1}, {(m.needed ? "needed by" : "loads before")} {m.other.Name}"));
-        Part(text, "Get from the Steam Workshop and switch on", Needed(plan.Missing.Where(i => i.CanGet && !i.IsComing)));
+        Part(text, "Get from the Steam Workshop and switch on", Needed(plan.Downloads));
         Part(text, "Not installed, and the mod does not name a Workshop page", Needed(plan.Missing.Where(i => !i.CanGet)));
         Part(text, "Look at these: both bring the same files, and after the move the other one's are used", Reversed(plan).Select(s =>
             $"{s.Upper.Name} and {s.Lower.Name}, {s.Count} file{(s.Count == 1 ? "" : "s")} such as {s.Example}"));
@@ -77,13 +75,13 @@ internal sealed partial class ModsView
             ShowCard(title, text, ("OK", null));
             return;
         }
-        text.Children.Add(ModsLook.Text("All other mods keep their order. Undo puts ticks and order back" + (plan.Missing.Exists(i => i.CanGet && !i.IsComing) ? "; what came from the Workshop stays subscribed." : "."), look.Dim, 14, wrap: true));
+        text.Children.Add(ModsLook.Text("Undo puts ticks and order back" + (plan.Downloads.Count > 0 ? "; what came from the Workshop stays subscribed." : "."), look.Dim, 14, wrap: true));
         ShowCard(title, text, ("Do it", () => Apply(plan)), ("Cancel", null));
     }
 
     // One line per needed mod, however many need it.
-    private static IEnumerable<string> Needed(IEnumerable<Issue> issues) => issues.GroupBy(i => i.Name).Select(g =>
-        $"{g.Key}{(g.First().Kind == IssueKind.TooOld ? $" {g.First().Need.Range}" : "")}, needed by {string.Join(", ", g.Select(i => i.Mod.Name).Distinct())}");
+    private static IEnumerable<string> Needed(IEnumerable<Issue> issues) => issues.GroupBy(i => (id: i.Need.WorkshopId, name: i.Need.WorkshopId == 0 ? i.Name : "")).Select(g =>
+        $"{g.First().Name}{(g.Key.id == 0 ? "" : $" (Workshop {g.Key.id})")}{(g.First().Kind == IssueKind.TooOld ? $" {g.First().Need.Range}" : "")}, needed by {string.Join(", ", g.Select(i => i.Mod.Name).Distinct())}");
 
     // Pairs with files in common whose order the plan turns round: the author may have wanted the old one.
     private IEnumerable<SameFiles> Reversed(ModPlan plan) => data.Same.Where(s => plan.Order.IndexOf(s.Upper) > plan.Order.IndexOf(s.Lower));
@@ -94,7 +92,7 @@ internal sealed partial class ModsView
         foreach ((ModEntry mod, _) in plan.TurnOn)
             game.SetOn(mod, true);
         game.SetOrder(plan.Order);
-        foreach (Issue issue in plan.Missing.Where(i => i.CanGet && !i.IsComing).GroupBy(i => i.Need.WorkshopId).Select(g => g.First()))
+        foreach (Issue issue in plan.Downloads.Where(i => !i.IsComing).GroupBy(i => i.Need.WorkshopId).Select(g => g.First()))
             game.Get(issue);
         Refresh();
     }
