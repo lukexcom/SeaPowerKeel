@@ -6,4 +6,4 @@
 	url = https://github.com/SEARATS/keel-contract.git
 [submodule "external/keel-mod-manager"]
 	path = external/keel-mod-manager
-	url = https://github.com/lukexcom/SeaPowerKeel.git
+	url = https://github.com/lukexcom/keel-mod-manager.git
