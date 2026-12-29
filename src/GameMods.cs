@@ -219,11 +219,11 @@ internal sealed class GameMods : IModsGame, IDisposable
         issue.Other == null ? null : Mods.Plugins.FirstOrDefault(p => p.Id == issue.Need.PluginId && p.Folder != null && Mods.SameFolder(p.Folder, issue.Other.Folder)));
 
     /// <summary>Items that arrived since the last look go into the list, switched on, right above the first mod that needs them.</summary>
-    public void PlaceArrived()
+    public bool PlaceArrived()
     {
+        bool complete = true;
         foreach (IWorkshopDownload get in Workshop.Arrived())
         {
-            get.Placed();
             object item = list.Cast<object>().FirstOrDefault(i => IdOf(Traverse.Create(i).Field("steamId").GetValue()) == get.Id)
                 ?? (Workshop.FolderOf(get.Id) is { } same ? list.Cast<object>().Where(IsMod).FirstOrDefault(i => Mods.SameFolder(((DirectoryInfo)Get(i, "DirectoryInfo")).FullName, same)) : null);
             if (item == null && Workshop.FolderOf(get.Id) is { } folder)
@@ -235,8 +235,15 @@ internal sealed class GameMods : IModsGame, IDisposable
                 item = made.Invoke(new[] { new DirectoryInfo(folder), true, true, id });
                 list.Insert(Math.Max(place, 0), item);
             }
-            item?.GetType().GetProperty("IsChecked")?.SetValue(item, true);
+            if (item?.GetType().GetProperty("IsChecked") is { } tick)
+            {
+                tick.SetValue(item, true);
+                get.Placed();
+            }
+            else
+                complete = false;
         }
+        return complete;
     }
 
     public bool SyncReady => Get(menu, "SyncEnabled") is true;

@@ -66,6 +66,7 @@ internal static class ModsMenuPage
                 throw new MissingMemberException("the game's page is built in another way");
             game = new GameMods(view, view.DataContext, ModManagerPart.Host.Profiles.AtStart(ProfileNames(view.DataContext)), UseGameMenu);
             page = new ModsView(game, view);
+            newsSeen = -1;
             Part("BackgroundPane").SetValue(menuPage, page.Root);
             ShowGameParts(false);
             if (sortWhenShown)
@@ -105,7 +106,8 @@ internal static class ModsMenuPage
                 return;
             nextDraw = Time.unscaledTime + DrawPause;
             newsSeen = ModManagerPart.Host.Workshop.News;
-            game.PlaceArrived();
+            if (!game.PlaceArrived())
+                newsSeen = -1;
             page.Refresh();
             game.Changed = false;
         }
