@@ -25,7 +25,9 @@ internal static class ModsMenuPage
 
     private static ModsView page;
     private static GameMods game;
-    private static object menuPage, shownIn;
+    private static object menuPage, shownIn, background;
+    private static PropertyInfo backgroundPane;
+    private static readonly List<(UIElement part, Visibility visibility)> hidden = new();
     private static float nextDraw;
     private static int newsSeen;
     private static bool sortWhenShown;
@@ -67,8 +69,17 @@ internal static class ModsMenuPage
             game = new GameMods(view, view.DataContext, ModManagerPart.Host.Profiles.AtStart(ProfileNames(view.DataContext)), UseGameMenu);
             page = new ModsView(game, view);
             newsSeen = -1;
-            Part("BackgroundPane").SetValue(menuPage, page.Root);
-            ShowGameParts(false);
+            PropertyInfo pane = Part("BackgroundPane") ?? throw new MissingMemberException("BackgroundPane");
+            background = pane.GetValue(menuPage);
+            backgroundPane = pane;
+            pane.SetValue(menuPage, page.Root);
+            foreach (string name in GameParts)
+            {
+                if (Part(name)?.GetValue(menuPage) is not UIElement part || part.Visibility == Visibility.Collapsed)
+                    continue;
+                hidden.Add((part, part.Visibility));
+                part.Visibility = Visibility.Collapsed;
+            }
             if (sortWhenShown)
                 page.ShowSort();
             ModManagerPart.Host.Log.Info("Mods menu: Keel's page is shown.");
@@ -127,22 +138,30 @@ internal static class ModsMenuPage
 
     private static void Detach()
     {
-        if (menuPage != null)
+        try
         {
-            Part("BackgroundPane")?.SetValue(menuPage, null);
-            ShowGameParts(true);
+            if (backgroundPane != null && ReferenceEquals(backgroundPane.GetValue(menuPage), page.Root))
+                backgroundPane.SetValue(menuPage, background);
         }
-        game?.Dispose();
-        page = null;
-        game = null;
-        menuPage = shownIn = null;
-    }
-
-    private static void ShowGameParts(bool show)
-    {
-        foreach (string name in GameParts)
-            if (Part(name)?.GetValue(menuPage) is UIElement part)
-                part.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        catch (Exception ex)
+        {
+            ModManagerPart.Host.Log.Warn($"Mods menu: could not restore the background: {ex.Message}");
+        }
+        finally
+        {
+            foreach ((UIElement part, Visibility visibility) in hidden)
+            {
+                try { part.Visibility = visibility; }
+                catch (Exception ex) { ModManagerPart.Host.Log.Warn($"Mods menu: could not restore a pane: {ex.Message}"); }
+            }
+            hidden.Clear();
+            backgroundPane = null;
+            menuPage = shownIn = background = null;
+            page = null;
+            GameMods previous = game;
+            game = null;
+            previous?.Dispose();
+        }
     }
 
     private static PropertyInfo Part(string name) => menuPage.GetType().GetProperty(name);
