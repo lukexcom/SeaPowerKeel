@@ -7,7 +7,11 @@ namespace SeaPowerKeel;
 internal static class KeelNames
 {
     public const ulong SteamAppId = 1286220;
+    public const ulong KeelWorkshopId = 3835527459;
     public const ulong AlpineWorkshopId = 3832006068;          // Alpine's Mod Loader: a mod loader, not a pack
+
+    /// <summary>Loaders a mod may name as required. Keel does their work, and the game leaves them out of its own warnings too.</summary>
+    public static readonly ulong[] OtherLoaders = { 3380210757, 3390724600, AlpineWorkshopId };
     public const string AlpineGuid = "alpine.seapower.modloader";
     public const string StubGuid = "dev.sewerlabs.seapowerkeel.stub";
     /// <summary>AppDomain data slot: the stub's preloader failures (string[]) for Keel's report; older stubs leave it empty.</summary>
@@ -30,8 +34,13 @@ internal static class KeelNames
     public const string PackOffFile = "Keel-packoff.txt";
     /// <summary>Written by the crash window: the player chose to keep this mod on.</summary>
     public const string KeepFile = "Keel-keep.txt";
+    /// <summary>Written when Keel restarts the game for a changed mod list: that one start uses it as it is, whatever the mod profile setting.</summary>
+    public const string KeepListFile = "Keel-keep-list.txt";
     /// <summary>Preparation DLLs running now, and those held after the game died while one ran (Preparation).</summary>
     public const string PrepareFile = "Keel-prepare.txt";
+
+    /// <summary>Keel's copy of the game's mod list. Not in BepInEx\: it sits next to usersettings.ini, so it outlives a fresh BepInEx.</summary>
+    public const string ModListCopyFile = "Keel-modlist.ini";
 
     /// <summary>What a log bundle (Save logs, Send report) takes from BepInEx\, as file patterns.</summary>
     public static readonly string[] BundleFiles =
@@ -51,6 +60,7 @@ internal static class KeelNames
     public const string StubFile = "SeaPowerKeel.Stub.dll";
     public const string PatcherFile = "SeaPowerKeel.Patcher.dll";
     public const string LoaderFile = "SeaPowerKeel.dll";
+    public const string ContractFile = "SeaPowerKeel.Contract.dll";
     public const string AnchorChainPreloaderFile = "AnchorChain.Preloader.dll";
     public const string PluginCacheFile = "chainloader_typeloader.dat";
 }

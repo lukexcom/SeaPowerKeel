@@ -1,7 +1,7 @@
 # Writing a mod for Keel
 
 Keel runs two kinds of plugins from the game's mod folders (Workshop items and `Sea Power_Data\StreamingAssets\<folder>`).
-You do not need to reference Keel.
+You do not need to reference Keel; to build without copied DLLs, on any PC and in GitHub CI, there is a [NuGet package](#build-your-mod-in-ci).
 
 **Your mod loads as built.** Nothing to recompile, nothing to add.
 
@@ -34,18 +34,137 @@ the plugin to `Chainloader.PluginInfos`, so other plugins find it the BepInEx wa
 
 ## 2. An Anchor Chain mod
 
-`[ACPlugin]` on an `IAnchorChainMod`, with `[ACDependency]` / `[ACIncompatibility]`, as Anchor Chain describes. Keel
-starts them itself (Anchor Chain's own loader does not start while Keel is on): it takes the types from Anchor Chain's DLL (a subscribed copy, else the
-one Keel ships) and calls `TriggerEntryPoint` through the `IAnchorChainMod` interface (an explicit implementation works). Like Anchor
-Chain it loads every DLL and creates every mod before the first one starts, only looks at public plugin classes, and handles
-`[ACConfig]` (default `<id>.ini` in your mod folder, the player's copy `<id>_user.ini` in `StreamingAssets/ACConfigs`, new keys
-merged in, `[AnchorChain.ResetValues]` applied once; a missing default file keeps the mod from starting). `AnchorChainLoader.FindFile`
-works too. Differences: `before`/`after` only order the start (an absent plugin named there does not keep yours from
-starting); `[ACIncompatibility]` only keeps your mod out when a named mod is really installed (Anchor Chain drops every mod that
-declares one, even when none is installed: an upstream bug); only mod folders that are switched on are loaded. The Keel report
-lists every DLL it left out on purpose (Keel's own and Anchor Chain's `AnchorChain.dll` / `AnchorChain.Preloader.dll`).
+Write it as Anchor Chain describes: `[ACPlugin]` on an `IAnchorChainMod`, with `[ACDependency]` / `[ACIncompatibility]`. Keel starts it.
 
-A DLL that has both an `[ACPlugin]` and a `[BepInPlugin]` entry runs through its Anchor Chain entry only.
+**Same as under Anchor Chain**
+
+- Every DLL is loaded and every mod created before the first one starts
+- Only public plugin classes count
+- `TriggerEntryPoint` is called through the interface, so an explicit implementation works
+- `AnchorChainLoader.FindFile` works
+- `[ACConfig]` works:
+  - your defaults: `<id>.ini` in your mod folder; without that file the mod does not start
+  - the player's copy: `<id>_user.ini` in `StreamingAssets/ACConfigs`; new keys are merged in
+  - `[AnchorChain.ResetValues]` is applied once
+
+**Different under Keel**
+
+| | Keel | Anchor Chain |
+|---|---|---|
+| `before` / `after` names a plugin that is not there | your mod still starts, they only set the order | your mod does not start |
+| `[ACIncompatibility]` | keeps your mod out only when the named mod is installed | drops every mod that declares one (a bug there) |
+
+- Only mod folders that are switched on are loaded
+
+**Good to know**
+
+- Players need no Anchor Chain item: Keel ships its library, and uses a subscribed copy when there is one
+- A DLL with both `[ACPlugin]` and `[BepInPlugin]` runs through its Anchor Chain entry only
+- The report lists the DLLs Keel left out on purpose (its own and Anchor Chain's `AnchorChain.dll` / `AnchorChain.Preloader.dll`)
+
+## An optional order
+
+Your mod works without the other one, but has to come after (or before) it when both are on:
+
+| Your mod is | After another mod | Before another mod |
+|---|---|---|
+| a BepInEx plugin | `[BepInDependency("com.someone.extras", BepInDependency.DependencyFlags.SoftDependency)]` | not possible: the other mod has to declare it |
+| an Anchor Chain mod | `after` in `[ACPlugin]` | `before` in `[ACPlugin]` |
+
+```csharp
+[ACPlugin("com.you.mymod", "My Mod", "1.2.0", before: new[] { "com.someone.addon" }, after: new[] { "com.someone.extras" })]
+public class MyMod : IAnchorChainMod
+{
+    public void TriggerEntryPoint() { /* ... */ }
+}
+```
+
+- Keel starts the mods in that order, whatever the player's list says, and ignores a named plugin that is not there
+- When the list stands the other way round, the report says so with a **Sort** button; *Sort* on Keel's Mods menu page puts it right
+- A needed mod always wins over an optional order, and an order that runs in a circle is left alone
+- Under Anchor Chain itself `before` and `after` are hard: your mod does not start when the named plugin is missing
+
+## Build your mod in CI
+
+[`Keel.ModLoader`](https://www.nuget.org/packages/Keel.ModLoader) on nuget.org brings what a mod compiles against (since Keel 0.9.1):
+
+| Package | Brings |
+|---|---|
+| `Keel.ModLoader` | Anchor Chain's library (`[ACPlugin]`, `IAnchorChainMod`), Keel's public API, HarmonyX 2.9.0 (the version players run) |
+| [`SeaPower.GameLibs`](https://www.nuget.org/packages/SeaPower.GameLibs) | the game's DLLs with Unity and Noesis, by Triassic Games; its version is the game's |
+
+```xml
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>10.0</LangVersion>
+    <!--Same source, same DLL in every folder and at every commit-->
+    <PathMap>$(MSBuildProjectDirectory)=/_/</PathMap>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Keel.ModLoader" Version="0.10.0" />
+    <PackageReference Include="SeaPower.GameLibs" Version="0.9.3" />
+  </ItemGroup>
+</Project>
+```
+
+- **Compile-only**: your build output holds your own DLL, nothing else
+- Remove the old `<Reference>` lines with a `HintPath` to these DLLs
+- **A plain BepInEx plugin** (`[BepInPlugin]`) also needs BepInEx, which lives on its own feed: `nuget.config` next to your project
+  ```xml
+  <configuration>
+    <packageSources>
+      <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+      <add key="BepInEx" value="https://nuget.bepinex.dev/v3/index.json" />
+    </packageSources>
+  </configuration>
+  ```
+  and both of these in the project (`BepInEx.Core` alone brings the older `BepInEx.dll` 5.4.20; 5.4.21 has the same public API as
+  the 5.4.23.2 Keel installs):
+  ```xml
+  <PackageReference Include="BepInEx.Core" Version="5.4.21" ExcludeAssets="runtime" />
+  <PackageReference Include="BepInEx.BaseLib" Version="5.4.21" ExcludeAssets="runtime" />
+  ```
+
+The GitHub workflow, `.github/workflows/build.yml`:
+
+```yaml
+name: Build
+on: [push, pull_request]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - run: dotnet build -c Release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mod
+          path: "**/bin/Release/netstandard2.1/*.dll"
+```
+
+A small working mod: [nuget/sample](../nuget/sample).
+
+### Reproducible builds
+
+With the project file above, anyone can rebuild your mod from its source and compare the SHA-256 with your DLL. By default they
+cannot: even a Release DLL holds the full path of its PDB on the PC that built it, and the Git commit.
+
+- **Same SDK everywhere**: another SDK can bring another compiler, and so other bytes. `global.json` next to your project (the workflow
+  above reads it) names one:
+  ```json
+  { "sdk": { "version": "8.0.423", "rollForward": "disable" } }
+  ```
+- **Exact package versions**, no `*` or ranges
+- **Release has no PDB** (`DebugType` none): no path and no PDB hash in the DLL. Debug builds keep theirs
+- **No Git commit in the DLL** (`IncludeSourceRevisionInInformationalVersion` false): else a build from a source zip or another commit differs
+- **Upload the DLL GitHub built**: put the file from the workflow run's `mod` artifact on the Workshop, not one you built again on your PC
+- **Check it**: clone your repo into two folders, run `dotnet build -c Release` in each and compare the hashes (`Get-FileHash` or `sha256sum`)
 
 ## Select DLLs by game build
 
@@ -92,6 +211,8 @@ from loading or crash in Noesis). If your mod is safe there and needs to run whi
   the moment the game calls `LoadScreen.ExecuteLoadScreen` for the first time, and **the game waits until it is done**: ask for it
   only when you need it, and keep its start short. (Unity's API belongs to the main thread, so the wait cannot be moved elsewhere.)
 - **Dependencies:** a mod that needs (or must load after) a mod that waits starts with the others; the report says why.
+- **After a start that did not finish** the game asks whether to disable all mods. No mod starts early then: it starts with the
+  others after the load screen, or not at all when the player disables it. The report says so.
 - **Seen in the report and log:** "Started before the load screen ended (the mod asked for it): ...".
 - **Load-screen hooks:** an early mod sees the real end of the load screen (Keel does not call its postfix again).
 
@@ -127,9 +248,9 @@ file is never changed. (Not to be mixed up with a mod's startup helper, `[Keel] 
 
   | Before the mods start | In the report |
   |---|---|
-  | ![Question box: compat pack not trusted](pictures/compat-packs/question-box.png) | ![Report card: waiting for your OK](pictures/compat-packs/report-card.png) |
+  | ![Question box: compat pack not trusted](https://raw.githubusercontent.com/SEARATS/sp-media/main/sp-rats-keel/docs/pictures/compat-packs/question-box.png) | ![Report card: waiting for your OK](https://raw.githubusercontent.com/SEARATS/sp-media/main/sp-rats-keel/docs/pictures/compat-packs/report-card.png) |
   | **After the start, mods changed** | **After the start, the pack did not run** |
-  | ![Caution box: modified mods running](pictures/compat-packs/caution-box.png) | ![Held box: a compat pack did not run](pictures/compat-packs/held-box.png) |
+  | ![Caution box: modified mods running](https://raw.githubusercontent.com/SEARATS/sp-media/main/sp-rats-keel/docs/pictures/compat-packs/caution-box.png) | ![Held box: a compat pack did not run](https://raw.githubusercontent.com/SEARATS/sp-media/main/sp-rats-keel/docs/pictures/compat-packs/held-box.png) |
 - **The contract** (BCL types only, found by reflection):
   ```csharp
   public void BeginPass(IReadOnlyDictionary<string, object> pass);
@@ -191,6 +312,8 @@ public static void Prepare(string streamingAssets, string[] enabledModFolders, A
 
 Keel runs helpers one at a time during the splash. Use the worker for file I/O and parsing. Keep Unity, game APIs, and Harmony in the plugin. `report` sets the splash status line. Pass `null` to clear it.
 
+After a start that did not finish, the helpers run only once the player has answered whether to disable all mods: right before the plugins start, not during the splash.
+
 If your plugin needs the result, yield from a Unity coroutine until `Keel.WhenPrepared(modFolder).IsCompleted`, then fall back if the helper produced no data. With `HoldOutCrashers` enabled, a helper that crashes the game stays out until its DLL changes or you clear `BepInEx/Keel-prepare.txt`.
 
 For custom progress UI, call `Keel.HandOffStartupWindow()` to hide Keel's loading window and keep its summary card.
@@ -208,10 +331,12 @@ Requires=3840000000, com.you.library, My Library
 - **Steam gives a new required item to new subscribers only**, and a newly subscribed item is not switched on in the game's mod list.
   Keel closes that gap for any mod:
   - **Switched on at a start:** an item that is installed but off in the mod list is switched on when a mod that is on names it (the
-    log says so). The item must be subscribed and downloaded; Keel does not subscribe for the player.
-  - **"Get it" on the card:** a mod kept out because that plugin is missing or too old puts the item's name on the card's last line
-    at the main menu, with a **Get it** button that opens the item's Workshop page; the report window has the same button in the
-    mod's row. The mod's reason names the item and the plugin id.
+    log says so).
+  - **Asked at the main menu:** an item that is not there, or too old for your dependency, is named in a message box with the mods
+    that need it. **Get it** subscribes, downloads it, switches it on and offers the restart. The Keel card, the report and Keel's
+    Mods menu page have the same button.
+  - **Also without code:** a mod that only brings data and names an item gets the box too. The game still loads the mod.
+- A copy of the plugin that comes inside another mod counts as there, as long as it is new enough.
 - A mod that names no item gets the plain reason and no button.
 - The dependency itself is still what keeps the mod out or lets it start; `Requires` only adds the offer.
 
@@ -236,6 +361,36 @@ build (the same check as `modtool compat`):
   several names on purpose (one per game build) will show a warning for the ones that miss; that is expected.
 
 Players can switch to `Strict` (any missing use or patch target keeps the DLL out) or `Off` in `BepInEx\config\dev.sewerlabs.seapowerkeel.cfg`.
+
+## Audio: Keel Audio
+
+- **Every sound of the game by name, for every mod**: observe ship, aircraft and weapon loops, effects, voice lines, radio,
+  music and interface sounds, react to game events (alerts, missiles inbound, hits, fire, flooding), add a bus with its own
+  slider, load and play clips; replace, mute, shape, layer or take over the game's own sounds; speak lines on one shared
+  speech net. Reference `SeaPowerKeel.Audio.dll` from Keel's folder: [audio.md](audio.md)
+- Several sound mods then work side by side, and a game update that moves a sound is fixed once in Keel
+
+## Standing down: your mod runs but does nothing for now
+
+- **Tell Keel when your mod switches itself off** (another mod does the same job, a part it needs is missing). Without it the
+  report says `RUNNING` and the player looks for the fault in vain
+- Shown as **`STANDING DOWN`** with your reason: the report window and `Keel-report.txt`, the log, and an amber line on the main menu
+  card. It is not an error: no crash report names your mod for it
+
+```csharp
+Keel.StandDown("your.plugin.guid", "R.A.T.S. Radio 1.x has these features itself. Update it to use this mod.");
+Keel.Resume("your.plugin.guid");      // works again
+```
+
+- One plain sentence that also says what the player can do; call it on the game's main thread, during the start or later
+- Decide it when you can really know: a mod that starts after yours is not there yet in your entry point
+- `Keel.IsRunning(guid)` is false for a mod that stands down; mods that depend on it still start
+- Keel absent or older: call it by reflection, then nothing happens there
+
+```csharp
+Type keel = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "SeaPowerKeel")?.GetType("SeaPowerKeel.Keel");
+keel?.GetMethod("StandDown", new[] { typeof(string), typeof(string) })?.Invoke(null, new object[] { guid, reason });
+```
 
 ## Errors
 

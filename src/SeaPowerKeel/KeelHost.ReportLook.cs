@@ -101,7 +101,7 @@ internal sealed partial class KeelHost
             (PluginState.Running, KeelPalette.Green), (PluginState.RunningWithErrors, KeelPalette.Amber),
             (PluginState.Failed, KeelPalette.Red), (PluginState.NotStarted, KeelPalette.Red),
             (PluginState.Skipped, KeelPalette.Muted), (PluginState.LeftToAnchorChain, KeelPalette.Blue),
-            (PluginState.Pending, KeelPalette.Muted),
+            (PluginState.StandingDown, KeelPalette.Amber), (PluginState.Pending, KeelPalette.Muted),
         })
             statusStyles[state] = StatusText(color);
     }
@@ -122,7 +122,7 @@ internal sealed partial class KeelHost
     private GUIStyle compactRowStyle, fileStyle, cardStyle;
     private const int RowInset = 8;
     private float VersionWidth => Mathf.Min(64, window.width * 0.09f);
-    private float StatusWidth => Mathf.Min(100, window.width * 0.13f);
+    private float StatusWidth => Mathf.Min(112, window.width * 0.13f);
     private float NameWidth => window.width * 0.30f;
     private float SourceWidth => Mathf.Min(132, window.width * 0.19f);
 
@@ -142,7 +142,7 @@ internal sealed partial class KeelHost
                     singlePlugin ? entry.Display : title);
             return;
         }
-        bool open = expandedPacks.TryGetValue(pack.Key, out bool selected) ? selected : problems > 0;
+        bool open = expandedPacks.TryGetValue(pack.Key, out bool selected) ? selected : problems + Report.CountStandingDown(pack) > 0;
         string total = $"{dlls} {(dlls == 1 ? "DLL" : "DLLs")}" + (problems > 0 ? $"  ·  {problems} {(problems == 1 ? "issue" : "issues")}" : "");
         float nameOffset = RowInset + VersionWidth + StatusWidth;
         float titleHeight = nameStyle.CalcHeight(new GUIContent(title), NameWidth);
@@ -176,7 +176,7 @@ internal sealed partial class KeelHost
             Row(p, p.Display);
     }
 
-    /// <summary>Opens a required item's Workshop page in the Steam client (the card's and the report's "Get it").</summary>
+    /// <summary>Opens a required item's Workshop page in the Steam client.</summary>
     private void OpenItem(RequiredItem item)
     {
         try
@@ -208,19 +208,39 @@ internal sealed partial class KeelHost
         if (showDll && p.Sha256.Length > 0)
             GUILayout.Label($"SHA-256 {p.Sha256}  ·  as in the release's file list", sourceStyle);
         if (!string.IsNullOrEmpty(p.Reason))
-            GUILayout.Label(p.Reason, bodyStyle);
+            GUILayout.Label(p.Reason, p.State == PluginState.StandingDown ? warnStyle : bodyStyle);
         if (p.PreparedBy != null)
             GUILayout.Label($"Changed by {p.PreparedBy}{(p.PreparedAudit != null ? ": " + p.PreparedAudit : "")}; image SHA-256 {FileHash.Short(p.PreparedSha256)}", bodyStyle);
         foreach (string w in p.Warnings)
             GUILayout.Label(w, warnStyle);
         if (p.LoadOrderWarning != null)
+        {
             GUILayout.Label(p.LoadOrderWarning, warnStyle);
+            if (CanSortMods)
+                RowButton("Sort ...", 90, SortMods);
+        }
         if (p.MissingItem != null && Report.IsProblem(p))
-            RowButton("Get it", 90, () => OpenItem(p.MissingItem));
+            RowButton("Get it", 90, () => GetItem(p.MissingItem));
         if (p.LaterErrors > 0)
             GUILayout.Label($"{p.LaterErrors} error(s) since it started; first: {p.FirstLaterError}", warnStyle);
         GUILayout.EndVertical();
         GUILayout.EndHorizontal();
+    }
+
+    // Only on the main menu, where the game has its Mods menu, and a part that sorts: the game's own Sort does not know what the mods' code declares.
+    private bool CanSortMods => Parts.KeelParts.Sort is { } sort && sort.ready() && !Loading.LoadingWindow.MissionRunning && !Loading.LoadingWindow.OnMenuSubPage;
+
+    private void SortMods()
+    {
+        try
+        {
+            SetReportOpen(false);
+            Parts.KeelParts.Sort?.open();
+        }
+        catch (Exception ex)
+        {
+            log.LogWarning($"Could not open the Mods menu: {Checks.Reflected.Unwrap(ex).Message}");
+        }
     }
 
     // The report's buttons as last drawn (GUI units), each with what it does: a click read from the device hits the same buttons.
@@ -271,7 +291,7 @@ internal sealed partial class KeelHost
         if (Event.current.type == EventType.Repaint)
             buttonSpots.Clear();
         var close = new Rect(window.width - 25, 2, 23, 24);
-        DrawCaption(close);
+        DrawCaption(close, "KEEL  ·  MOD REPORT", CloseWindow);
         GUILayout.Label(done ? Coloured(Report.SummaryParts(Keel.Plugins)) : "Still starting mods …", statsStyle);
         GUILayout.Box(GUIContent.none, lineStyle, GUILayout.Height(1), GUILayout.ExpandWidth(true));
         foreach (string n in notes.Where(n => !Footnote(n) && !OnCard(n)))
@@ -303,17 +323,17 @@ internal sealed partial class KeelHost
         GUI.DragWindow(new Rect(0, 0, close.x, HeaderHeight));
     }
 
-    private void DrawCaption(Rect close)
+    private void DrawCaption(Rect close, string title, Action shut)
     {
         if (Event.current.type == EventType.Repaint)
         {
             GUI.DrawTexture(new Rect(0, 0, window.width, HeaderHeight), headerBack);
-            buttonSpots.Add((new Rect(window.x + close.x, window.y + close.y, close.width, close.height), CloseWindow));
+            buttonSpots.Add((new Rect(window.x + close.x, window.y + close.y, close.width, close.height), shut));
         }
-        GUI.Label(new Rect(9, 0, window.width - 45, HeaderHeight), "KEEL  ·  MOD REPORT", headStyle);
+        GUI.Label(new Rect(9, 0, window.width - 45, HeaderHeight), title, headStyle);
         GUI.Label(new Rect(0, 0, window.width - 34, HeaderHeight), $"{Keel.Version}  ·  {GameState.BuildName}", metaStyle);
         if (GUI.Button(close, "×", buttonStyle))
-            CloseWindow();
+            shut();
     }
 
     private void CloseWindow() => showWindow = false;

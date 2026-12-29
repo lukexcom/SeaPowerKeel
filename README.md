@@ -5,8 +5,8 @@ Keel (by R.A.T.S.) is the mod loader for Sea Power's code mods and carries on An
 | | |
 | --- | --- |
 | Questions | [R.A.T.S. Discord](https://discord.gg/CzuHd4f8Yf): help, ideas, talk; the first place to ask |
-| Version | `0.9.0` |
-| Game | Sea Power 0.9.3 (public and beta) tested in the game with 0.6.0 (2026-11-18); `_info.ini` declares 0.9.0 up to, not including, 0.10.0 |
+| Version | `0.10.0` |
+| Game | Sea Power 0.9.3, tested in the game with 0.10.0 (2026-12-27); `_info.ini` declares 0.9.0 up to, not including, 0.10.0 |
 | Needs | [BepInEx 5](https://github.com/BepInEx/BepInEx/releases/tag/v5.4.23.2) (KeelSetup adds it); Keel is the loader itself and needs no other one |
 | Get it | [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3835527459) |
 | Settings | `BepInEx\config\dev.sewerlabs.seapowerkeel.cfg`, see [docs/settings.md](docs/settings.md) |
@@ -16,7 +16,7 @@ Keel (by R.A.T.S.) is the mod loader for Sea Power's code mods and carries on An
 | Video | [Install with KeelSetup](https://youtu.be/2_3t80ni4OE), [by hand](https://youtu.be/zgh4juVfNAw), [on Linux](https://youtu.be/m3LcgFdr7NY) (more: [when a mod breaks](https://youtu.be/JrRR7d8NbhU), [switching loaders](https://youtu.be/vc_UddZHn0g)) |
 | Source | R.A.T.S. Source License, see `LICENSE` |
 
-![Keel's cards in the main menu](workshop/screenshots/01-cards-whats-new.jpg)
+![Keel's cards in the main menu](https://raw.githubusercontent.com/SEARATS/sp-media/main/sp-rats-keel/workshop/screenshots/01-cards-whats-new.jpg)
 
 Mods made for [Anchor Chain](https://steamcommunity.com/sharedfiles/filedetails/?id=3380210757) run under Keel as they are: Keel is the one loader a player needs.
 
@@ -24,7 +24,7 @@ Mods made for [Anchor Chain](https://steamcommunity.com/sharedfiles/filedetails/
 
 - Loads the plugin DLLs of the mods switched on in Mods, in dependency order; a mod that throws is marked and the next one starts.
 - Runs plain BepInEx plugins and Anchor Chain mods as they are; one DLL for the game's current main version.
-- A mod can name the Workshop items it needs: a missing one shows on the card with a Get it button, an installed one that is off is switched on ([for mod authors](docs/for-mod-authors.md)).
+- A mod can name the Workshop items it needs: Keel asks and gets a missing or outdated one with one click, an installed one that is off is switched on ([for mod authors](docs/for-mod-authors.md)).
 - [Prepare mod data during the splash](docs/for-mod-authors.md#prepare-startup-data).
 - Checks every DLL against the game's `Managed` assemblies and leaves out one that could stop missions from loading, saying why.
 - For out-of-date mods, flags Harmony targets and method lookups affected by changes in the game ([method history](docs/method-history.md)).
@@ -34,6 +34,7 @@ Mods made for [Anchor Chain](https://steamcommunity.com/sharedfiles/filedetails/
 - *Save logs* and *Send report* pack your logs for a bug report; *Send report* replaces your Windows user name first.
 - *Send report* tells you when the crash is a known one: fixed in a newer version, or already being looked at ([docs/crash-json.md](docs/crash-json.md)).
 - A timestamped log of the game, BepInEx and every mod (`BepInEx\Keel-log.txt`).
+- Keel Audio: one interface to the game's whole sound for mods, with a volume slider per mod in Options ([docs/audio.md](docs/audio.md)).
 - What's new card in the main menu after a start where mods changed, with the authors' change notes.
 - Loading window while the game starts: the mod being started and how long it took ([docs/loading-window.md](docs/loading-window.md)).
 - While Keel is on in Mods, it is the only loader that runs; Anchor Chain's and Alpine's files stay untouched ([docs/how-it-works.md](docs/how-it-works.md)).

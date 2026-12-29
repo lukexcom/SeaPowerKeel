@@ -15,10 +15,9 @@ internal sealed class OverlayOptions
     public Spot Spot = Spot.TopRight;
     public float Opacity = 0.92f;
     public float Scale;                    // 0 = by the game window's height
-    public double MaxSeconds = 300;        // the loading window is gone (or a summary) this long after the game process started, whatever happens
+    public double MaxSeconds = 300;        // the loading window is gone (or a summary) after this much loading since the game process started
     public double LingerSeconds = 2.0;     // how long the full window stays once the mods are all started, before it moves to the corner
     public double SummarySeconds = 0;      // 0 = the summary stays until clicked away (Keel always; >0 only for the preview tool)
-    public bool ClickToHide = true;
     public bool Offscreen;                 // tests: the window is made far off every monitor
     public Action OnSummaryClick;          // a click on the summary (Keel opens its report)
 }
@@ -55,6 +54,7 @@ internal sealed class Overlay
     private int snapW, snapH;
     private Progress.Snapshot summary;
     public volatile bool Opened, Closed;
+    public bool Visible => Native.IsWindowVisible(hwnd);
 
     public Overlay(Progress progress, OverlayOptions options)
     {
@@ -140,9 +140,6 @@ internal sealed class Overlay
             case Native.WM_LBUTTONDOWN:
                 OnClick((short)((long)lParam & 0xFFFF), (short)(((long)lParam >> 16) & 0xFFFF));
                 return IntPtr.Zero;
-            case Native.WM_RBUTTONDOWN:
-                if (options.ClickToHide) Begin(Stage.Fading);
-                return IntPtr.Zero;
             case Native.WM_TIMER:
                 try { OnTick(); }
                 catch (Exception) { Close(); }
@@ -154,18 +151,16 @@ internal sealed class Overlay
         return Native.DefWindowProcW(h, msg, wParam, lParam);
     }
 
-    // A click on the summary opens Keel's report, on its credit the author's profile; on the full window it hides it.
+    // A click on the summary opens Keel's report, on its credit the author's profile; the full window takes no clicks.
     private void OnClick(int x, int y)
     {
-        if (stage == Stage.Summary)
+        if (stage != Stage.Summary)
+            return;
+        if (Layout.CreditSpot(scale).Contains(x, y))
         {
-            if (Layout.CreditSpot(scale).Contains(x, y))
-            {
-                try { Process.Start(new ProcessStartInfo(Layout.ProfileUrl) { UseShellExecute = true }); } catch (Exception) { /* no browser: nothing to do */ }
-            }
-            else options.OnSummaryClick?.Invoke();
+            try { Process.Start(new ProcessStartInfo(Layout.ProfileUrl) { UseShellExecute = true }); } catch (Exception) { /* no browser: nothing to do */ }
         }
-        else if (options.ClickToHide && stage == Stage.Full) Begin(Stage.Fading);
+        else options.OnSummaryClick?.Invoke();
     }
 
     private void Begin(Stage next)
@@ -206,15 +201,22 @@ internal sealed class Overlay
 
     // Each stage's step; false when the window is gone or hidden (nothing to paint).
 
-    private bool handedOffFull;
+    private bool handedOffFull, madeWay;
 
     private bool TickFull()
     {
         Progress.Snapshot s = progress.Take(0);
         if (LoadingWindow.ExternalProgress)
             return TickHandedOff(s);
+        if (madeWay != LoadingWindow.MakeWay)
+        {
+            madeWay = !madeWay;
+            Native.ShowWindow(hwnd, madeWay ? Native.SW_HIDE : Native.SW_SHOWNOACTIVATE);
+        }
+        if (madeWay)
+            return false;
         if (s.Done && s.SinceDone > options.LingerSeconds) Begin(Stage.Moving);
-        else if (s.Elapsed > options.MaxSeconds) Begin(s.Done ? Stage.Moving : Stage.Fading);
+        else if (s.Loading > options.MaxSeconds) Begin(s.Done ? Stage.Moving : Stage.Fading);
         return true;
     }
 
@@ -229,7 +231,7 @@ internal sealed class Overlay
         }
         if (!s.Done)
         {
-            if (s.Elapsed > options.MaxSeconds)
+            if (s.Loading > options.MaxSeconds)
                 Begin(Stage.Fading);
             return false;
         }
@@ -411,14 +413,17 @@ internal sealed class Overlay
         IntPtr old = Native.SelectObject(mem, bmp);
         bool squeezed = stage == Stage.Moving && (Now - stageStart) / MoveSeconds < 0.55 && snapDc != IntPtr.Zero;
         if (stage == Stage.Full)
-            Draw(mem, w, h, progress.Take(Layout.Rows), scale, fontText, fontSmall, LoadingWindow.WaitingFor);
+            Draw(mem, w, h, progress.Take(Layout.Rows), scale, fontText, fontSmall);
         else if (squeezed)          // the full window, squeezed along while it shrinks
         {
             Native.SetStretchBltMode(mem, Native.HALFTONE);
             Native.StretchBlt(mem, 0, 0, w, h, snapDc, 0, 0, snapW, snapH, Native.SRCCOPY);
         }
         else
-            DrawSummary(mem, w, h, summary ?? progress.Take(0), scale, fontSmall, LoadingWindow.Alert);
+        {
+            summary = progress.RefreshSummary(summary);
+            DrawSummary(mem, w, h, summary, scale, fontSmall, LoadingWindow.Alert);
+        }
         Native.BitBlt(dc, 0, 0, w, h, mem, 0, 0, Native.SRCCOPY);
         Native.SelectObject(mem, old);
         Native.DeleteObject(bmp);
@@ -437,7 +442,7 @@ internal sealed class Overlay
         snapBmp = Native.CreateCompatibleBitmap(dc, snapW, snapH);
         snapOld = Native.SelectObject(snapDc, snapBmp);
         Native.ReleaseDC(hwnd, dc);
-        Draw(snapDc, snapW, snapH, progress.Take(Layout.Rows), scale, fontText, fontSmall, LoadingWindow.WaitingFor);
+        Draw(snapDc, snapW, snapH, progress.Take(Layout.Rows), scale, fontText, fontSmall);
     }
 
     private void FreeSnapshot()
@@ -492,11 +497,8 @@ internal sealed class Overlay
         Text = Native.Rgb(KeelPalette.Text), Dim = Native.Rgb(KeelPalette.Muted),
         Green = Native.Rgb(KeelPalette.Green), Red = Native.Rgb(KeelPalette.Red);
 
-    /// <summary>
-    /// Draws the full window's content into <paramref name="dc"/> (size w x h pixels, at <paramref name="scale"/> x 96 dpi).
-    /// <paramref name="waitingFor"/>: what the game waits for the player to do, or null.
-    /// </summary>
-    internal static void Draw(IntPtr dc, int w, int h, Progress.Snapshot s, float scale, IntPtr fontText, IntPtr fontSmall, string waitingFor)
+    /// <summary>Draws the full window's content into <paramref name="dc"/> (size w x h pixels, at <paramref name="scale"/> x 96 dpi).</summary>
+    internal static void Draw(IntPtr dc, int w, int h, Progress.Snapshot s, float scale, IntPtr fontText, IntPtr fontSmall)
     {
         int S(int v) => (int)Math.Round(v * scale);
         Fill(dc, 0, 0, w, h, Back);
@@ -528,7 +530,7 @@ internal sealed class Overlay
         }
         y += S(8);
 
-        (string foot, uint footColor) = Foot(s, waitingFor);
+        (string foot, uint footColor) = Foot(s);
         Put(dc, fontSmall, footColor, foot, pad, y, w - 2 * pad, S(20), Native.DT_END_ELLIPSIS);
     }
 
@@ -563,23 +565,23 @@ internal sealed class Overlay
     private static (uint color, string mark) Mark(PluginState state) => state switch
     {
         PluginState.Running => (Green, "ok"),
-        PluginState.RunningWithErrors => (Amber, "!"),
+        PluginState.RunningWithErrors or PluginState.StandingDown => (Amber, "!"),
         PluginState.Skipped or PluginState.LeftToAnchorChain => (Dim, "-"),
         _ => (Red, "x"),
     };
 
-    private static (string text, uint color) Foot(Progress.Snapshot s, string waitingFor)
+    internal static (string text, uint color) Foot(Progress.Snapshot s)
     {
         if (s.Done)
             return ("All mods started.", Green);
         if (s.Current != null)    // Keel says which mod it starts before each start, so the slow mod is named while it is slow
             return ("Starting " + s.CurrentIndex + "/" + s.Total + ": " + Shorten(s.Current, 42) + (s.CurrentFor >= 1 ? "  -  " + s.CurrentFor.ToString("0") + " s" : ""),
                     s.CurrentFor >= 5 ? Amber : Text);
-        if (waitingFor != null)
-            return ("Waiting for you: " + waitingFor, Amber);
+        if (s.WaitingFor != null)
+            return ("Waiting for your answer: " + s.WaitingFor, Amber);
         if (s.Idle >= 2.5)
             return ("Still loading  -  " + s.Idle.ToString("0") + " s since the last message" + (string.IsNullOrEmpty(s.LastEvent) ? "" : ": " + Shorten(s.LastEvent, 34)), Amber);
-        return ("Click to hide.", Dim);
+        return ("Loading the game.", Dim);
     }
 
     /// <summary>The summary card: what Keel did, how long the game took, what to look at. <paramref name="alert"/>: a crash note, or null.</summary>

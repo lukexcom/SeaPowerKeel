@@ -82,7 +82,7 @@ internal sealed partial class KeelHost
         // Helpers fail on the worker during the splash; their notes join the main thread's here, where the report is made.
         while (Preparation.Failures.TryDequeue(out string failed))
             notes.Add(failed);
-        string text = Report.Text(Keel.Plugins, Header(), notes, skippedDlls);
+        string text = Report.Text(Keel.Plugins, Header(), notes, skippedDlls) + Parts.KeelParts.ReportText();
         if (news is { Count: > 0 })
             text += Environment.NewLine + "WHAT'S NEW SINCE THE LAST START" + Environment.NewLine + WhatsNew.Text(news).Replace("\n", Environment.NewLine);
         return text;
@@ -91,7 +91,7 @@ internal sealed partial class KeelHost
     private void ToggleWindow()
     {
         // The key can arrive both through IMGUI and through the polled keyboard in the same frame: count it once.
-        if (Time.frameCount == lastToggleFrame)
+        if (Time.frameCount == lastToggleFrame || picking)
             return;
         lastToggleFrame = Time.frameCount;
         showWindow = !showWindow;
@@ -134,12 +134,20 @@ internal sealed partial class KeelHost
     // The report's and the cards' clicks and Esc, read from the device and hit-tested here (see DeviceInput).
     private void PollReportInput()
     {
-        if (pointerDevice == null || (!showWindow && !NewsVisible && !CardVisible))
+        if (pointerDevice == null || (!picking && !showWindow && !NewsVisible && !CardVisible))
             return;
         try
         {
             (bool click, Vector2 pos, bool esc) = pointerDevice.Pointer();
             var gui = new Vector2(pos.x / guiScale, (Screen.height - pos.y) / guiScale);       // the pointer's y runs from the bottom
+            if (picking)
+            {
+                if (esc)
+                    Pick(null, false);
+                else if (click)
+                    ReportClick(gui);
+                return;
+            }
             if (!showWindow)
             {
                 // The cards at the bottom left: What's new (its × closes it, a click elsewhere opens the full list) and the Keel card.
@@ -167,13 +175,6 @@ internal sealed partial class KeelHost
                 act();
                 return;
             }
-        }
-        if (new Rect(window.x + newsScrollRect.x, window.y + newsScrollRect.y, newsScrollRect.width, newsScrollRect.height).Contains(gui))
-        {
-            // Screen GUI units -> the scroll view's content: minus the window, the scroll view's place in it, plus the scroll.
-            var inContent = new Vector2(gui.x - window.x - newsScrollRect.x + scroll.x, gui.y - window.y - newsScrollRect.y + scroll.y);
-            foreach (KeyValuePair<NewsItem, Rect> row in newsRowRects)
-                if (row.Value.Contains(inContent)) { ToggleNews(row.Key); break; }
         }
     }
 
@@ -210,6 +211,11 @@ internal sealed partial class KeelHost
         guiScale = scale;
         float screenW = Screen.width / scale, screenH = Screen.height / scale;
 
+        if (picking)
+        {
+            DrawProfileQuestion(screenW, screenH);
+            return;
+        }
         if (!showWindow)
         {
             if (Time.realtimeSinceStartup < noticeUntil)
@@ -270,13 +276,16 @@ internal sealed partial class KeelHost
             WriteReport();
     }
 
-    private void RestartGame()
+    /// <param name="keepList">The restart is for the mod list as it is now: that start neither asks for a mod profile nor loads the default one.</param>
+    private void RestartGame(bool keepList = false)
     {
         if (restarting)
             return;
         restarting = true;
         try
         {
+            if (keepList)
+                File.WriteAllText(KeepListFile, "");
             string exe = Path.Combine(Path.GetDirectoryName(OwnPath) ?? "", "KeelWatcher.exe");
             string game = Process.GetCurrentProcess().MainModule?.FileName ?? "";
             Process.Start(new ProcessStartInfo(exe, $"--relaunch {Process.GetCurrentProcess().Id} \"{game}\"") { UseShellExecute = false, CreateNoWindow = true })?.Dispose();
@@ -297,7 +306,7 @@ internal sealed partial class KeelHost
             return;
         if (heldClicked)
         {
-            RestartGame();
+            RestartGame(keepList: true);
             return;
         }
         heldClicked = true;

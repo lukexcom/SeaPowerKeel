@@ -22,8 +22,8 @@ internal static class Program
 
     private static int Main(string[] args)
     {
-        if (args.Length == 1 && args[0] is "live" or "live-handoff") return Live(args[0] == "live-handoff");
-        if (args.Length < 2) { Console.WriteLine("usage: preview <Keel-log.txt> <out folder> [scale]  |  preview live | preview live-handoff"); return 1; }
+        if (args.Length == 1 && args[0] is "live" or "live-handoff" or "live-question") return Live(args[0] == "live-handoff", args[0] == "live-question");
+        if (args.Length < 2) { Console.WriteLine("usage: preview <Keel-log.txt> <out folder> [scale]  |  preview live | preview live-handoff | preview live-question"); return 1; }
         float scale = args.Length > 2 ? float.Parse(args[2], CultureInfo.InvariantCulture) : 1f;
         Directory.CreateDirectory(args[1]);
 
@@ -85,11 +85,11 @@ internal static class Program
         else if (line.StartsWith("Start-up load screen done")) progress.LoadScreenDone(line);
         else if (line.StartsWith("The game's mod list is there")) progress.ModListThere(line);
         else if (line.Contains(" mod folders are on")) progress.FoldersOn(line);
-        else if ((m = Result.Match(line)).Success && ReportFormat.TryParseTag(m.Groups[1].Value, out PluginState state)) progress.Result(m.Groups[2].Value, state);
+        else if ((m = Result.Match(line)).Success && ReportFormat.TryParseTag(m.Groups[1].Value, out PluginState state)) progress.Result(m.Groups[2].Value, m.Groups[2].Value, state);
     }
 
     /// <summary>Smoke test of the real window thread: opens it far off every monitor, feeds a few lines, ends it with Keel's "Done" line.</summary>
-    private static int Live(bool handOff)
+    private static int Live(bool handOff, bool question)
     {
         var start = DateTime.Now;
         var progress = new Progress(() => (DateTime.Now - start).TotalSeconds);
@@ -99,17 +99,31 @@ internal static class Program
         for (int i = 0; i < 50 && !overlay.Opened && warning == null; i++) System.Threading.Thread.Sleep(100);
         Console.WriteLine("opened: " + overlay.Opened + (warning != null ? "  warning: " + warning : ""));
         progress.Found(3);
-        progress.Result("Test Mod 1.0", PluginState.Running);
+        progress.Result("test", "Test Mod 1.0", PluginState.Running);
         if (handOff)
         {
             LoadingWindow.PreparationStatus = "Indexing loadout definitions";
             LoadingWindow.ExternalProgress = true;
         }
         System.Threading.Thread.Sleep(1500);
+        bool madeWay = !question || HidesFor(overlay);
         progress.Done("Done: 3 running. Report: x");
         for (int i = 0; i < 100 && !overlay.Closed; i++) System.Threading.Thread.Sleep(100);     // linger, move to the corner, summary, fade
         Console.WriteLine("moved to the corner, faded and closed by itself after Done: " + overlay.Closed);
-        return overlay.Opened && overlay.Closed && (!handOff || LoadingWindow.SummaryReady) ? 0 : 2;
+        return overlay.Opened && overlay.Closed && madeWay && (!handOff || LoadingWindow.SummaryReady) ? 0 : 2;
+    }
+
+    // Hidden while Keel asks something, there again after the answer.
+    private static bool HidesFor(Overlay overlay)
+    {
+        bool before = overlay.Visible;
+        LoadingWindow.MakeWay = true;
+        System.Threading.Thread.Sleep(500);
+        bool during = overlay.Visible;
+        LoadingWindow.MakeWay = false;
+        System.Threading.Thread.Sleep(500);
+        Console.WriteLine($"visible before, during and after a question: {before}, {during}, {overlay.Visible}");
+        return before && !during && overlay.Visible;
     }
 
     // KEEL_ALERT: to see the card as it looks after a crash.
@@ -125,7 +139,7 @@ internal static class Program
         IntPtr old = Native.SelectObject(mem, bmp);
         IntPtr f1 = Overlay.Font(Overlay.Layout.TextPoints, 400, scale), f3 = Overlay.Font(Overlay.Layout.SmallPoints, 400, scale);
         if (summary) Overlay.DrawSummary(mem, w, h, progress.Take(Overlay.Layout.Rows), scale, f3, Alert);
-        else Overlay.Draw(mem, w, h, progress.Take(Overlay.Layout.Rows), scale, f1, f3, null);
+        else Overlay.Draw(mem, w, h, progress.Take(Overlay.Layout.Rows), scale, f1, f3);
 
         var bi = new BITMAPINFO { biSize = Marshal.SizeOf(typeof(BITMAPINFO)), biWidth = w, biHeight = h, biPlanes = 1, biBitCount = 32 };
         var bits = new byte[w * h * 4];
@@ -151,10 +165,10 @@ internal static class LoadingWindow
 {
     public static bool MissionRunning, OnMenuSubPage;
     public static long SceneLoadedTicks;
-    public static string Alert, WaitingFor;
+    public static string Alert;
     public static bool SummaryReady, GameDrawsSummary, OverlayGone;
     public static int SummaryX, SummaryY, SummaryW, SummaryH;
     public static float SummaryScale;
-    public static volatile bool ExternalProgress;
+    public static volatile bool ExternalProgress, MakeWay;
     public static volatile string PreparationStatus;
 }
