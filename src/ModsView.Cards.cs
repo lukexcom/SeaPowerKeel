@@ -62,6 +62,9 @@ internal sealed partial class ModsView
     private void ShowPlan(string title, ModPlan plan)
     {
         StackPanel text = ModsLook.Stack();
+        Part(text, "Circular requirements cannot be sorted", plan.Cycles.Select(m => m.Name));
+        if (plan.MoveUp.Count > 0)
+            Part(text, "Proposed order", plan.Order.Select((m, i) => $"{i + 1}. {m.Name}"));
         Part(text, "Switch on", plan.TurnOn.Select(t => $"{t.mod.Name}, needed by {t.neededBy.Name}"));
         Part(text, "Move up", plan.MoveUp.Select(m => $"{m.mod.Name}, from place {data.Mods.IndexOf(m.mod) + 1} to {plan.Order.IndexOf(m.mod) + 1}, {(m.needed ? "needed by" : "loads before")} {m.other.Name}"));
         Part(text, "Get from the Steam Workshop and switch on", Needed(plan.Downloads));
@@ -70,7 +73,7 @@ internal sealed partial class ModsView
             $"{s.Upper.Name} and {s.Lower.Name}, {s.Count} file{(s.Count == 1 ? "" : "s")} such as {s.Example}"));
         if (plan.ChangesNothing)
         {
-            if (plan.Missing.Count == 0)
+            if (plan.Missing.Count == 0 && plan.Cycles.Count == 0)
                 text.Children.Add(ModsLook.Text("Every mod is above the mods that need it or load after it already.", look.Normal, 15, wrap: true));
             ShowCard(title, text, ("OK", null));
             return;
@@ -88,6 +91,12 @@ internal sealed partial class ModsView
 
     private void Apply(ModPlan plan)
     {
+        if (!plan.StillApplies(game.Read()))
+        {
+            said = "The mod list changed. Review the new list before trying again.";
+            Refresh();
+            return;
+        }
         Remember();
         foreach ((ModEntry mod, _) in plan.TurnOn)
             game.SetOn(mod, true);

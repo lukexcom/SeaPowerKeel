@@ -131,6 +131,27 @@ public class ModOrderTests
     }
 
     [Fact]
+    public void A_hard_cycle_is_reported_without_flip_flopping()
+    {
+        var mods = new List<ModEntry> { Mod(1, true, 2), Mod(2, true, 1), Mod(3, true, 4), Mod(4, true) };
+        ModPlan plan = ModOrder.Sort(mods);
+        Assert.Equal(2, plan.Cycles.Count);
+        Assert.Equal(new ulong[] { 1, 2, 4, 3 }, Ids(plan.Order));
+        Assert.True(ModOrder.Sort(plan.Order).ChangesNothing);
+    }
+
+    [Fact]
+    public void Moving_a_chain_lists_the_indirect_move_too()
+    {
+        var mods = new List<ModEntry> { Mod(1, true, 3), Mod(2, true), Mod(3, true, 2) };
+        ModPlan plan = ModOrder.Sort(mods);
+        Assert.Equal(new ulong[] { 2, 3 }, plan.MoveUp.Select(m => m.mod.SteamId));
+        Assert.True(plan.StillApplies(mods));
+        mods.Insert(0, Mod(4, true));
+        Assert.False(plan.StillApplies(mods));
+    }
+
+    [Fact]
     public void Needed_by_goes_through_other_mods()
     {
         var mods = new List<ModEntry> { Mod(1, true), Mod(2, true, 1), Mod(3, true, 2), Mod(4, false, 1) };

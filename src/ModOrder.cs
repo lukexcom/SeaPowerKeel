@@ -41,8 +41,18 @@ internal sealed class ModPlan
     public readonly List<(ModEntry mod, ModEntry other, bool needed)> MoveUp = new();
     public readonly List<Issue> Missing = new();        // or too old
     public List<ModEntry> Order = new();
-
     public readonly List<Issue> Downloads = new();
+    public readonly HashSet<ModEntry> Cycles = new();
+    private List<(object item, bool on)> original;
+
+    internal void Preview(IEnumerable<ModEntry> mods)
+    {
+        original = mods.Select(m => (m.Item, m.On)).ToList();
+        Downloads.AddRange(Missing.Where(i => i.CanGet && !i.IsComing));
+    }
+
+    public bool StillApplies(IList<ModEntry> mods) =>
+        original.Count == mods.Count && original.Zip(mods, (a, b) => ReferenceEquals(a.item, b.Item) && a.on == b.On).All(same => same);
 
     public bool ChangesNothing => TurnOn.Count == 0 && MoveUp.Count == 0 && Downloads.Count == 0;
 }
@@ -95,7 +105,7 @@ internal static class ModOrder
     }
 
     // Does "from" have to come after "to", directly or through other mods?
-    private static bool Reaches(IList<ModEntry> mods, ModEntry from, ModEntry to, HashSet<ModEntry> on)
+    private static bool Reaches(IList<ModEntry> mods, ModEntry from, ModEntry to, HashSet<ModEntry> on, bool hardOnly = false)
     {
         var seen = new HashSet<ModEntry>();
         var open = new Queue<ModEntry>(new[] { from });
@@ -104,8 +114,12 @@ internal static class ModOrder
             ModEntry now = open.Dequeue();
             if (now == to)
                 return true;
-            if (seen.Add(now))
-                foreach (ModEntry next in Needed(mods, now, on).Concat(Before(mods, now, on)))
+            if (!seen.Add(now))
+                continue;
+            foreach (ModEntry next in Needed(mods, now, on))
+                open.Enqueue(next);
+            if (!hardOnly)
+                foreach (ModEntry next in Before(mods, now, on))
                     open.Enqueue(next);
         }
         return false;
@@ -165,11 +179,11 @@ internal static class ModOrder
         var placed = new HashSet<ModEntry>();
         foreach (ModEntry mod in mods)
             Place(mod, null, false, mods, on, placed, plan);
-        plan.Downloads.AddRange(plan.Missing.Where(i => i.CanGet && !i.IsComing));
+        plan.Preview(mods);
         return plan;
     }
 
-    // Mods that need each other in a circle: the one met first stays above, and the walk ends.
+    // Skip edges inside a hard cycle. A hard requirement still wins over a conflicting optional order.
     private static void Place(ModEntry mod, ModEntry above, bool needed, IList<ModEntry> mods, HashSet<ModEntry> on, HashSet<ModEntry> placed, ModPlan plan)
     {
         if (!placed.Add(mod))
@@ -177,12 +191,20 @@ internal static class ModOrder
         if (on.Contains(mod))
         {
             foreach (ModEntry other in Needed(mods, mod, on))
+            {
+                if (Reaches(mods, other, mod, on, hardOnly: true))
+                {
+                    plan.Cycles.Add(mod);
+                    plan.Cycles.Add(other);
+                    continue;
+                }
                 Place(other, mod, true, mods, on, placed, plan);
+            }
             foreach (ModEntry other in OnlyBefore(mods, mod, on))
                 Place(other, mod, false, mods, on, placed, plan);
         }
         plan.Order.Add(mod);
-        if (above != null && mods.IndexOf(mod) > mods.IndexOf(above))
+        if (above != null && mods.IndexOf(mod) > plan.Order.Count - 1)
             plan.MoveUp.Add((mod, above, needed));
     }
 }
